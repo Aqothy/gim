@@ -1,0 +1,318 @@
+package buffer
+
+/*
+* rbtree properties
+* 1. Node Color: Each node is either red or black.
+* 2. Root Property: The root of the tree is always black.
+* 3. Red Property: Red nodes cannot have red children (no two consecutive red nodes on any path).
+* 4. Black Property: Every path from a node to its descendant null nodes (leaves) has the same number of black nodes.
+* 5. Leaf Property: All leaves (NIL nodes) are black.
+ */
+
+type nodeColor bool
+
+const (
+	red   nodeColor = true
+	black nodeColor = false
+)
+
+type Node struct {
+	key                 int
+	color               nodeColor
+	left, right, parent *Node
+}
+
+type RBTree struct {
+	root *Node
+	// sentinel node represents nil leaves (black) and self-links to avoid nil checks
+	sentinel *Node
+}
+
+func NewRBTree() *RBTree {
+	s := &Node{color: black}
+	// Self-link so sentinel children are always black and safe to dereference.
+	s.left = s
+	s.right = s
+	s.parent = s
+	return &RBTree{
+		root:     s,
+		sentinel: s,
+	}
+}
+
+func (t *RBTree) leftRotate(x *Node) {
+	//      x                y
+	//     / \              / \
+	//    a   y      =>    x   c
+	//       / \          / \
+	//      b   c        a   b
+	y := x.right
+	x.right = y.left
+
+	if y.left != t.sentinel {
+		y.left.parent = x
+	}
+
+	y.parent = x.parent
+
+	if x.parent == t.sentinel {
+		t.root = y
+	} else if x == x.parent.left {
+		x.parent.left = y
+	} else {
+		x.parent.right = y
+	}
+
+	y.left = x
+	x.parent = y
+}
+
+func (t *RBTree) rightRotate(y *Node) {
+	//        y              x
+	//       / \            / \
+	//      x   c    =>    a   y
+	//     / \                / \
+	//    a   b              b   c
+	x := y.left
+	y.left = x.right
+
+	if x.right != t.sentinel {
+		x.right.parent = y
+	}
+
+	x.parent = y.parent
+
+	if y.parent == t.sentinel {
+		t.root = x
+	} else if y == y.parent.left {
+		y.parent.left = x
+	} else {
+		y.parent.right = x
+	}
+
+	x.right = y
+	y.parent = x
+}
+
+func (t *RBTree) Insert(key int) {
+	// New nodes are always red. This may violate property 3 (no two reds in a row)
+	// or property 2 (root node has to be black).
+	z := &Node{
+		key:    key,
+		color:  red,
+		left:   t.sentinel,
+		right:  t.sentinel,
+		parent: t.sentinel,
+	}
+
+	x := t.root
+	y := t.sentinel
+
+	// Standard BST insertion
+	for x != t.sentinel {
+		y = x
+		if z.key < x.key {
+			x = x.left
+		} else {
+			x = x.right
+		}
+	}
+
+	z.parent = y
+	if y == t.sentinel {
+		t.root = z
+	} else if z.key < y.key {
+		y.left = z
+	} else {
+		y.right = z
+	}
+
+	t.insertFixup(z)
+}
+
+func (t *RBTree) insertFixup(z *Node) {
+	// Loop while parent is red (violation of property 3: red node cannot have red children)
+	for z.parent.color == red {
+		// Case: Parent is a left child of Grandparent
+		if z.parent == z.parent.parent.left {
+			uncle := z.parent.parent.right
+
+			if uncle.color == red {
+				// Case 1: Uncle is red.
+				// Recolor parent, uncle, and grandparent.
+				z.parent.color = black
+				uncle.color = black
+				z.parent.parent.color = red
+				z = z.parent.parent // Move z up to check if grandparent's new red color causes issues
+			} else {
+				// Case 2: Uncle is black, and z is a right child.
+				// Left rotate to turn it into Case 3 (z becomes a left child).
+				if z == z.parent.right {
+					z = z.parent
+					t.leftRotate(z)
+				}
+				// Case 3: Uncle is black, and z is a left child.
+				// Recolor parent and grandparent, then right rotate grandparent.
+				z.parent.color = black
+				z.parent.parent.color = red
+				t.rightRotate(z.parent.parent)
+			}
+		} else {
+			// Mirror Case: Parent is a right child of Grandparent
+			uncle := z.parent.parent.left
+
+			if uncle.color == red {
+				z.parent.color = black
+				uncle.color = black
+				z.parent.parent.color = red
+				z = z.parent.parent
+			} else {
+				if z == z.parent.left {
+					z = z.parent
+					t.rightRotate(z)
+				}
+				z.parent.color = black
+				z.parent.parent.color = red
+				t.leftRotate(z.parent.parent)
+			}
+		}
+	}
+
+	t.root.color = black // Property 2: Root must always be black
+}
+
+// Replaces subtree rooted at u with subtree rooted at v.
+// Only modifies v's parent and u's parent's child pointer.
+func (t *RBTree) transplant(u, v *Node) {
+	if u.parent == t.sentinel {
+		t.root = v
+	} else if u == u.parent.left {
+		u.parent.left = v
+	} else {
+		u.parent.right = v
+	}
+	v.parent = u.parent
+}
+
+func (t *RBTree) minimum(x *Node) *Node {
+	for x.left != t.sentinel {
+		x = x.left
+	}
+	return x
+}
+
+func (t *RBTree) Delete(z *Node) {
+	removedColor := z.color // if we remove black, we must fixup; removing red preserves invariants
+	var x *Node             // x is the node that moves into z's (or its successor's) original position
+	var xParent *Node       // explicitly track x's parent to not modify sentinel node
+
+	// Case 1 & 2: Node has 0 or 1 child
+	if z.left == t.sentinel {
+		x = z.right
+		xParent = z.parent
+		t.transplant(z, x)
+	} else if z.right == t.sentinel {
+		x = z.left
+		xParent = z.parent
+		t.transplant(z, x)
+	} else {
+		// Case 3: Node has 2 children.
+		// Find the successor y (smallest in the right subtree).
+		y := t.minimum(z.right)
+		removedColor = y.color // y's color is effectively "removed" from its original position
+		x = y.right            // x moves into y's original position
+
+		if y.parent == z {
+			// Successor is the immediate right child.
+			// When y moves to z's position, it will become x's parent.
+			xParent = y
+		} else {
+			// Successor is deeper in the tree.
+			xParent = y.parent
+			t.transplant(y, x)
+			y.right = z.right
+			y.right.parent = y
+		}
+		t.transplant(z, y)
+		y.left = z.left
+		y.left.parent = y
+		y.color = z.color
+	}
+
+	// If a black node was removed, the black-height property is violated.
+	// We fix it starting from node x.
+	if removedColor == black {
+		t.deleteFixup(x, xParent)
+	}
+}
+
+func (t *RBTree) deleteFixup(node *Node, parent *Node) {
+	// Loop until we reach the root (every path has 1 less black height) or find a red node we can color black to restore black-height
+	for node != t.root && node.color == black {
+		if node == parent.left {
+			sibling := parent.right
+
+			// Case 1: sibling is red
+			// Recolor sibling and parent, then perform a left rotation on parent.
+			if sibling.color == red {
+				sibling.color = black
+				parent.color = red
+				t.leftRotate(parent)
+				sibling = parent.right
+			}
+
+			// Case 2: sibling is black, and both its children are black
+			// Make sibling red now both paths through parent have one less black node.
+			if sibling.left.color == black && sibling.right.color == black {
+				sibling.color = red
+				node = parent
+				parent = node.parent
+			} else {
+				// Case 3: sibling is black, sibling.left is red, sibling.right is black
+				// Preps for case 4, turning sibling right red
+				if sibling.right.color == black {
+					sibling.left.color = black
+					sibling.color = red
+					t.rightRotate(sibling)
+					sibling = parent.right
+				}
+
+				// Case 4: sibling is black, sibling.right is red
+				sibling.color = parent.color
+				parent.color = black
+				sibling.right.color = black
+				t.leftRotate(parent)
+				node = t.root // Requirement satisfied, exit loop
+			}
+		} else {
+			// Mirror Case: node is a right child
+			sibling := parent.left
+
+			if sibling.color == red {
+				sibling.color = black
+				parent.color = red
+				t.rightRotate(parent)
+				sibling = parent.left
+			}
+
+			if sibling.right.color == black && sibling.left.color == black {
+				sibling.color = red
+				node = parent
+				parent = node.parent
+			} else {
+				if sibling.left.color == black {
+					sibling.right.color = black
+					sibling.color = red
+					t.leftRotate(sibling)
+					sibling = parent.left
+				}
+				sibling.color = parent.color
+				parent.color = black
+				sibling.left.color = black
+				t.rightRotate(parent)
+				node = t.root
+			}
+		}
+	}
+	node.color = black
+}
