@@ -20,6 +20,61 @@ type Node struct {
 	key                 int
 	color               nodeColor
 	left, right, parent *Node
+// Tree delete removes references from the nodes in the tree to the current node, but doesnt remove current node's references to others, so fully clean up here for gc
+func (n *Node) Detach() {
+	n.left = nil
+	n.right = nil
+	n.parent = nil
+}
+
+// Next node in the in-order traversal, left -> node -> right
+func (n *Node) Next(sentinel *Node) *Node {
+	// if there is a right child then next is leftmost node in right subtree
+	if n.right != nil {
+		return leftMost(n.right, sentinel)
+	}
+
+	curr := n
+	parent := n.parent
+
+	// go up until we find a node that is a left child of its parent
+	for parent != sentinel && curr == parent.right {
+		curr = parent
+		parent = parent.parent
+	}
+	return parent
+}
+
+// Prev node in the in-order traversal
+func (n *Node) Prev(sentinel *Node) *Node {
+	// if there is a left child then prev is rightmost node in left subtree
+	if n.left != nil {
+		return rightMost(n.left, sentinel)
+	}
+
+	curr := n
+	parent := n.parent
+
+	// go up until we find a node that is a right child of its parent
+	for parent != sentinel && curr == parent.left {
+		curr = parent
+		parent = parent.parent
+	}
+	return parent
+}
+
+func leftMost(x *Node, sentinel *Node) *Node {
+	for x.left != sentinel {
+		x = x.left
+	}
+	return x
+}
+
+func rightMost(x *Node, sentinel *Node) *Node {
+	for x.right != sentinel {
+		x = x.right
+	}
+	return x
 }
 
 type RBTree struct {
@@ -194,13 +249,6 @@ func (t *RBTree) transplant(u, v *Node) {
 	v.parent = u.parent
 }
 
-func (t *RBTree) minimum(x *Node) *Node {
-	for x.left != t.sentinel {
-		x = x.left
-	}
-	return x
-}
-
 func (t *RBTree) Delete(z *Node) {
 	removedColor := z.color // if we remove black, we must fixup; removing red preserves invariants
 	var x *Node             // x is the node that moves into z's (or its successor's) original position
@@ -218,7 +266,7 @@ func (t *RBTree) Delete(z *Node) {
 	} else {
 		// Case 3: Node has 2 children.
 		// Find the successor y (smallest in the right subtree).
-		y := t.minimum(z.right)
+		y := leftMost(z.right, t.sentinel)
 		removedColor = y.color // y's color is effectively "removed" from its original position
 		x = y.right            // x moves into y's original position
 
