@@ -1,0 +1,73 @@
+package buffer
+
+type nodeColor bool
+
+const (
+	red   nodeColor = true
+	black nodeColor = false
+)
+
+// Node holds a piece from a buffer
+type Node struct {
+	color               nodeColor
+	left, right, parent *Node
+
+	piece Piece
+	// need to store metadata to find position quickly, use these instead of key like normal rbtree
+	sizeLeft int // byte size of left subtree
+	lfLeft   int // line feed cnt of of the left subtree
+}
+
+type lastVisitedLine struct {
+	lineNum int
+	value   string
+}
+
+const MaxBufferSize = 1024 * 64 // 64KB
+
+type EOLType string
+
+const (
+	CR   EOLType = "\r"
+	LF   EOLType = "\n"
+	CRLF EOLType = "\r\n"
+)
+
+type PieceTree struct {
+	root *Node
+	// sentinel node represents nil leaves (black) and self-links to avoid nil checks
+	sentinel *Node
+	buffers  []Buffer
+	lineCnt  int
+	// length of the document in bytes
+	length int
+	// EOl used to write the document back to disk
+	outputEOL           EOLType
+	lastChangeBufferPos BufferCursor
+	// TODO: search cache
+	lastVisitedLine lastVisitedLine
+}
+
+// Cursor position in the raw buffer, not the document the user sees
+type BufferCursor struct {
+	// line num in the cur buffer
+	line int
+	// column num in the cur line
+	column int
+}
+
+// Piece references a segment of text in a buffer, it holds the start and end cursor positions in the buffer, not the actual text
+type Piece struct {
+	// which piece this buffer belongs, buffers can have multiple pieces
+	bufferIndex int
+	start       BufferCursor
+	end         BufferCursor
+	length      int
+	lineFeedCnt int
+}
+
+type Buffer struct {
+	content []byte
+	// lineStarts are 1 based indices of the start of each line in the buffer
+	lineStarts []int
+}

@@ -9,17 +9,6 @@ package buffer
 * 5. Leaf Property: All leaves (NIL nodes) are black.
  */
 
-type nodeColor bool
-
-const (
-	red   nodeColor = true
-	black nodeColor = false
-)
-
-type Node struct {
-	key                 int
-	color               nodeColor
-	left, right, parent *Node
 // Tree delete removes references from the nodes in the tree to the current node, but doesnt remove current node's references to others, so fully clean up here for gc
 func (n *Node) Detach() {
 	n.left = nil
@@ -30,7 +19,7 @@ func (n *Node) Detach() {
 // Next node in the in-order traversal, left -> node -> right
 func (n *Node) Next(sentinel *Node) *Node {
 	// if there is a right child then next is leftmost node in right subtree
-	if n.right != nil {
+	if n.right != sentinel {
 		return leftMost(n.right, sentinel)
 	}
 
@@ -48,7 +37,7 @@ func (n *Node) Next(sentinel *Node) *Node {
 // Prev node in the in-order traversal
 func (n *Node) Prev(sentinel *Node) *Node {
 	// if there is a left child then prev is rightmost node in left subtree
-	if n.left != nil {
+	if n.left != sentinel {
 		return rightMost(n.left, sentinel)
 	}
 
@@ -77,31 +66,17 @@ func rightMost(x *Node, sentinel *Node) *Node {
 	return x
 }
 
-type RBTree struct {
-	root *Node
-	// sentinel node represents nil leaves (black) and self-links to avoid nil checks
-	sentinel *Node
-}
-
-func NewRBTree() *RBTree {
-	s := &Node{color: black}
-	// Self-link so sentinel children are always black and safe to dereference.
-	s.left = s
-	s.right = s
-	s.parent = s
-	return &RBTree{
-		root:     s,
-		sentinel: s,
-	}
-}
-
-func (t *RBTree) leftRotate(x *Node) {
+func (t *PieceTree) leftRotate(x *Node) {
 	//      x                y
 	//     / \              / \
 	//    a   y      =>    x   c
 	//       / \          / \
 	//      b   c        a   b
 	y := x.right
+	// after rotation x is y's left child, so need to update y's metadata
+	// will default to 0 if piece is nil
+	y.sizeLeft += x.sizeLeft + x.piece.length
+	y.lfLeft += x.lfLeft + x.piece.lineFeedCnt
 	x.right = y.left
 
 	if y.left != t.sentinel {
@@ -122,7 +97,7 @@ func (t *RBTree) leftRotate(x *Node) {
 	x.parent = y
 }
 
-func (t *RBTree) rightRotate(y *Node) {
+func (t *PieceTree) rightRotate(y *Node) {
 	//        y              x
 	//       / \            / \
 	//      x   c    =>    a   y
@@ -137,6 +112,9 @@ func (t *RBTree) rightRotate(y *Node) {
 
 	x.parent = y.parent
 
+	y.sizeLeft -= x.sizeLeft + x.piece.length
+	y.lfLeft -= x.lfLeft + x.piece.lineFeedCnt
+
 	if y.parent == t.sentinel {
 		t.root = x
 	} else if y == y.parent.left {
@@ -149,43 +127,44 @@ func (t *RBTree) rightRotate(y *Node) {
 	y.parent = x
 }
 
-func (t *RBTree) Insert(key int) {
-	// New nodes are always red. This may violate property 3 (no two reds in a row)
-	// or property 2 (root node has to be black).
-	z := &Node{
-		key:    key,
-		color:  red,
-		left:   t.sentinel,
-		right:  t.sentinel,
-		parent: t.sentinel,
-	}
+// func (t *PieceTree) Insert(key int) {
+// 	// New nodes are always red. This may violate property 3 (no two reds in a row)
+// 	// or property 2 (root node has to be black).
+// 	z := &Node{
+// 		key:    key,
+// 		color:  red,
+// 		left:   t.sentinel,
+// 		right:  t.sentinel,
+// 		parent: t.sentinel,
+// 	}
+//
+// 	x := t.root
+// 	y := t.sentinel
+//
+// 	// Standard BST insertion
+// 	for x != t.sentinel {
+// 		y = x
+// 		if z.key < x.key {
+// 			x = x.left
+// 		} else {
+// 			x = x.right
+// 		}
+// 	}
+//
+// 	z.parent = y
+// 	if y == t.sentinel {
+// 		t.root = z
+// 	} else if z.key < y.key {
+// 		y.left = z
+// 	} else {
+// 		y.right = z
+// 	}
+//
+// 	t.insertFixup(z)
+// }
 
-	x := t.root
-	y := t.sentinel
-
-	// Standard BST insertion
-	for x != t.sentinel {
-		y = x
-		if z.key < x.key {
-			x = x.left
-		} else {
-			x = x.right
-		}
-	}
-
-	z.parent = y
-	if y == t.sentinel {
-		t.root = z
-	} else if z.key < y.key {
-		y.left = z
-	} else {
-		y.right = z
-	}
-
-	t.insertFixup(z)
-}
-
-func (t *RBTree) insertFixup(z *Node) {
+func (t *PieceTree) insertFixup(z *Node) {
+	t.updateTreeMetadata(z, z.piece.length, z.piece.lineFeedCnt)
 	// Loop while parent is red (violation of property 3: red node cannot have red children)
 	for z.parent.color == red {
 		// Case: Parent is a left child of Grandparent
@@ -238,7 +217,7 @@ func (t *RBTree) insertFixup(z *Node) {
 
 // Replaces subtree rooted at u with subtree rooted at v.
 // Only modifies v's parent and u's parent's child pointer.
-func (t *RBTree) transplant(u, v *Node) {
+func (t *PieceTree) transplant(u, v *Node) {
 	if u.parent == t.sentinel {
 		t.root = v
 	} else if u == u.parent.left {
@@ -246,10 +225,22 @@ func (t *RBTree) transplant(u, v *Node) {
 	} else {
 		u.parent.right = v
 	}
-	v.parent = u.parent
+	if v != t.sentinel {
+		v.parent = u.parent
+	}
 }
 
-func (t *RBTree) Delete(z *Node) {
+func (t *PieceTree) updateTreeMetadata(x *Node, delta int, lineFeedCntDelta int) {
+	for x != t.root && x != t.sentinel {
+		if x.parent.left == x {
+			x.parent.sizeLeft += delta
+			x.parent.lfLeft += lineFeedCntDelta
+		}
+		x = x.parent
+	}
+}
+
+func (t *PieceTree) Delete(z *Node) {
 	removedColor := z.color // if we remove black, we must fixup; removing red preserves invariants
 	var x *Node             // x is the node that moves into z's (or its successor's) original position
 	var xParent *Node       // explicitly track x's parent to not modify sentinel node
@@ -258,10 +249,12 @@ func (t *RBTree) Delete(z *Node) {
 	if z.left == t.sentinel {
 		x = z.right
 		xParent = z.parent
+		t.updateTreeMetadata(z, -z.piece.length, -z.piece.lineFeedCnt)
 		t.transplant(z, x)
 	} else if z.right == t.sentinel {
 		x = z.left
 		xParent = z.parent
+		t.updateTreeMetadata(z, -z.piece.length, -z.piece.lineFeedCnt)
 		t.transplant(z, x)
 	} else {
 		// Case 3: Node has 2 children.
@@ -270,7 +263,8 @@ func (t *RBTree) Delete(z *Node) {
 		removedColor = y.color // y's color is effectively "removed" from its original position
 		x = y.right            // x moves into y's original position
 
-		if y.parent == z {
+		directSuccessor := y.parent == z
+		if directSuccessor {
 			// Successor is the immediate right child.
 			// When y moves to z's position, it will become x's parent.
 			xParent = y
@@ -278,14 +272,29 @@ func (t *RBTree) Delete(z *Node) {
 			// Successor is deeper in the tree.
 			xParent = y.parent
 			t.transplant(y, x)
-			y.right = z.right
-			y.right.parent = y
+			xParent.sizeLeft -= y.piece.length
+			xParent.lfLeft -= y.piece.lineFeedCnt
+			t.updateTreeMetadata(xParent, -y.piece.length, -y.piece.lineFeedCnt)
 		}
 		t.transplant(z, y)
 		y.left = z.left
-		y.left.parent = y
+		if y.left != t.sentinel {
+			y.left.parent = y
+		}
+		if !directSuccessor {
+			y.right = z.right
+			y.right.parent = y
+		}
 		y.color = z.color
+		y.sizeLeft = z.sizeLeft
+		y.lfLeft = z.lfLeft
+		if directSuccessor {
+			t.updateTreeMetadata(y, -z.piece.length, -z.piece.lineFeedCnt)
+		} else {
+			t.updateTreeMetadata(y, y.piece.length-z.piece.length, y.piece.lineFeedCnt-z.piece.lineFeedCnt)
+		}
 	}
+	z.Detach()
 
 	// If a black node was removed, the black-height property is violated.
 	// We fix it starting from node x.
@@ -294,7 +303,7 @@ func (t *RBTree) Delete(z *Node) {
 	}
 }
 
-func (t *RBTree) deleteFixup(node *Node, parent *Node) {
+func (t *PieceTree) deleteFixup(node *Node, parent *Node) {
 	// Loop until we reach the root (every path has 1 less black height) or find a red node we can color black to restore black-height
 	for node != t.root && node.color == black {
 		if node == parent.left {
