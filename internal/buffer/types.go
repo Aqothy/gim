@@ -12,6 +12,7 @@ type Node struct {
 	color               nodeColor
 	left, right, parent *Node
 
+	// each node holds a piece of text from a buffer
 	piece Piece
 	// need to store metadata to find position quickly, use these instead of key like normal rbtree
 	sizeLeft int // byte size of left subtree
@@ -68,6 +69,11 @@ type Piece struct {
 
 type Buffer struct {
 	content []byte
-	// lineStarts are 1 based indices of the start of each line in the buffer
+	// byte offset of the start of each line in the buffer
 	lineStarts []int
+}
+
+type Position struct {
+	line   int
+	column int
 }
