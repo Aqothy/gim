@@ -1,12 +1,12 @@
 package buffer
 
-func (t *PieceTree) NewNode(piece Piece) *Node {
+func (t *PieceTree) newNode(piece Piece) *Node {
 	return &Node{piece: piece, color: red, left: t.sentinel, right: t.sentinel, parent: t.sentinel, sizeLeft: 0, lfLeft: 0}
 }
 
 // Insert new node to the right of given node in order
 func (t *PieceTree) insertRight(node *Node, piece Piece) *Node {
-	z := t.NewNode(piece)
+	z := t.newNode(piece)
 	if t.root == t.sentinel {
 		t.root = z
 		z.color = black
@@ -25,7 +25,7 @@ func (t *PieceTree) insertRight(node *Node, piece Piece) *Node {
 
 // Insert new node to the left of given node in order
 func (t *PieceTree) insertLeft(node *Node, piece Piece) *Node {
-	z := t.NewNode(piece)
+	z := t.newNode(piece)
 	if t.root == t.sentinel {
 		t.root = z
 		z.color = black
@@ -79,7 +79,7 @@ func NewPieceTree(chunks []Buffer, eol EOLType) *PieceTree {
 	}
 
 	// TODO: implement search cache
-	pieceTree.lastVisitedLine = lastVisitedLine{lineNum: 0, value: ""}
+	pieceTree.lastVisitedLine = lastVisitedLine{lineNum: 0, value: []byte{}}
 	pieceTree.computeBufferMetadata()
 
 	return pieceTree
@@ -101,7 +101,7 @@ func (t *PieceTree) computeBufferMetadata() {
 	t.length = length
 }
 
-type NodePosition struct {
+type nodePosition struct {
 	node *Node
 	// offset you're looking for - nodeStartOffset
 	remainder int
@@ -184,7 +184,7 @@ func (t *PieceTree) createNewPieces(content []byte) []Piece {
 }
 
 // nodeAt finds the node position given offset
-func (t *PieceTree) nodeAt(offset int) *NodePosition {
+func (t *PieceTree) nodeAt(offset int) *nodePosition {
 	node := t.root
 	nodeStartOffset := 0
 	for node != t.sentinel {
@@ -194,7 +194,7 @@ func (t *PieceTree) nodeAt(offset int) *NodePosition {
 		} else if offset <= node.sizeLeft+node.piece.length {
 			// in current node
 			nodeStartOffset += node.sizeLeft
-			ret := &NodePosition{
+			ret := &nodePosition{
 				node:            node,
 				remainder:       offset - node.sizeLeft,
 				nodeStartOffset: nodeStartOffset,
@@ -212,9 +212,16 @@ func (t *PieceTree) nodeAt(offset int) *NodePosition {
 }
 
 // nodeAtPosition finds the node position given line number and column, 1 based line number and column
-func (t *PieceTree) nodeAtPosition(lineNumber, column int) *NodePosition {
+func (t *PieceTree) nodeAtPosition(lineNumber, column int) *nodePosition {
 	node := t.root
 	nodeStartOffset := 0
+
+	if lineNumber < 1 || lineNumber > t.lineCnt {
+		return nil
+	}
+	if column < 1 {
+		column = 1
+	}
 
 	// NOTE: lines = lfs + 1
 	for node != t.sentinel {
@@ -228,7 +235,7 @@ func (t *PieceTree) nodeAtPosition(lineNumber, column int) *NodePosition {
 			prevOffset := t.getLineEndOffset(node, index-1)
 			offset := t.getLineEndOffset(node, index)
 			nodeStartOffset += node.sizeLeft
-			ret := &NodePosition{
+			ret := &nodePosition{
 				node: node,
 				// cap at offset to avoid column being greater than line length
 				remainder:       min(prevOffset+column-1, offset),
@@ -243,7 +250,7 @@ func (t *PieceTree) nodeAtPosition(lineNumber, column int) *NodePosition {
 			// if the column is within the line length, need this since the last line doesnt end with line break so the rest of the line is in the next node
 			if prevOffset+column-1 <= node.piece.length {
 				nodeStartOffset += node.sizeLeft
-				ret := &NodePosition{
+				ret := &nodePosition{
 					node:            node,
 					remainder:       prevOffset + column - 1,
 					nodeStartOffset: nodeStartOffset,
@@ -270,7 +277,7 @@ func (t *PieceTree) nodeAtPosition(lineNumber, column int) *NodePosition {
 			// get the offset of the first piece line end
 			offset := t.getLineEndOffset(node, 0)
 			nodeStartOffset = t.getNodeOffset(node)
-			ret := &NodePosition{
+			ret := &nodePosition{
 				node:            node,
 				remainder:       min(column-1, offset),
 				nodeStartOffset: nodeStartOffset,
@@ -280,7 +287,7 @@ func (t *PieceTree) nodeAtPosition(lineNumber, column int) *NodePosition {
 			// even if piece doesnt start a new line, column can still be in this piece if its less than the piece length
 			if node.piece.length >= column-1 {
 				nodeStartOffset = t.getNodeOffset(node)
-				ret := &NodePosition{
+				ret := &nodePosition{
 					node:            node,
 					remainder:       column - 1,
 					nodeStartOffset: nodeStartOffset,
@@ -328,7 +335,13 @@ func (t *PieceTree) getNodeOffset(node *Node) int {
 }
 
 // gets offset at given line number and column in the document
-func (t *PieceTree) getOffsetAt(lineNumber, column int) int {
+func (t *PieceTree) GetOffsetAt(lineNumber, column int) int {
+	if lineNumber < 1 {
+		return 0
+	}
+	if lineNumber > t.lineCnt {
+		return t.length
+	}
 	node := t.root
 	offset := 0
 
@@ -350,7 +363,13 @@ func (t *PieceTree) getOffsetAt(lineNumber, column int) int {
 }
 
 // gets line number and column at given offset
-func (t *PieceTree) getPositionAt(offset int) Position {
+func (t *PieceTree) GetPositionAt(offset int) Position {
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > t.length {
+		offset = t.length
+	}
 	node := t.root
 	lfCnt := 0
 	originalOffset := offset
@@ -362,27 +381,27 @@ func (t *PieceTree) getPositionAt(offset int) Position {
 			relativeLine, column := t.getIndexOf(node, offset-node.sizeLeft)
 			// in the first line of the piece, could be in the middle of the line, need to look up previous lines to see where the line starts
 			if relativeLine == 0 {
-				lineStartOffset := t.getOffsetAt(lfCnt+1, 1)
+				lineStartOffset := t.GetOffsetAt(lfCnt+1, 1)
 				column = originalOffset - lineStartOffset
 			}
 
-			return Position{line: lfCnt + 1, column: column + 1}
+			return Position{Line: lfCnt + 1, Column: column + 1}
 		} else {
 			offset -= node.sizeLeft + node.piece.length
 			lfCnt += node.lfLeft + node.piece.lineFeedCnt
 			// last node
 			if node.right == t.sentinel {
-				lineStartOffset := t.getOffsetAt(lfCnt+1, 1)
+				lineStartOffset := t.GetOffsetAt(lfCnt+1, 1)
 				// originalOffset - offset since originalOffset could be > than document length, this keeps column within bounds
 				column := originalOffset - offset - lineStartOffset
-				return Position{line: lfCnt + 1, column: column + 1}
+				return Position{Line: lfCnt + 1, Column: column + 1}
 			} else {
 				node = node.right
 			}
 		}
 	}
 
-	return Position{line: 1, column: 1}
+	return Position{Line: 1, Column: 1}
 }
 
 // index of line and column in a node given remainder offset, relative to the node start line
@@ -427,4 +446,129 @@ func (t *PieceTree) positionInBuffer(node *Node, remainder int) BufferCursor {
 func (t *PieceTree) offsetInBuffer(bufferIndex int, cursor BufferCursor) int {
 	lineStarts := t.buffers[bufferIndex].lineStarts
 	return lineStarts[cursor.line] + cursor.column
+}
+
+func (t *PieceTree) appendNodeRange(dst []byte, node *Node, start, end int) []byte {
+	if start < 0 {
+		start = 0
+	}
+	if end < start {
+		return dst
+	}
+	buffer := t.buffers[node.piece.bufferIndex].content
+	startOffset := t.offsetInBuffer(node.piece.bufferIndex, node.piece.start)
+	return append(dst, buffer[startOffset+start:startOffset+end]...)
+}
+
+func (t *PieceTree) nodeRange(node *Node, start, end int) []byte {
+	return t.appendNodeRange(nil, node, start, end)
+}
+
+// gets line content at given line number, strips line ends
+func (t *PieceTree) GetLineContent(lineNumber int) []byte {
+	if lineNumber < 1 || lineNumber > t.lineCnt {
+		return []byte{}
+	}
+	if t.lastVisitedLine.lineNum == lineNumber {
+		return t.lastVisitedLine.value
+	}
+
+	t.lastVisitedLine.lineNum = lineNumber
+
+	// last line
+	if lineNumber == t.lineCnt {
+		t.lastVisitedLine.value = t.GetLineRawContent(lineNumber, 0)
+	} else {
+		t.lastVisitedLine.value = t.GetLineRawContent(lineNumber, 1)
+	}
+
+	return t.lastVisitedLine.value
+}
+
+// gets raw line content; trimEOL drops bytes from line end
+func (t *PieceTree) GetLineRawContent(lineNumber int, trimEOL int) []byte {
+	if lineNumber < 1 || lineNumber > t.lineCnt {
+		return []byte{}
+	}
+	node := t.root
+	ret := []byte{}
+	// TODO: search cache
+
+	for node != t.sentinel {
+		if node.left != t.sentinel && lineNumber-1 <= node.lfLeft {
+			node = node.left
+		} else if lineNumber-1 < node.lfLeft+node.piece.lineFeedCnt {
+			index := lineNumber - (node.lfLeft + 1)
+			prevOffset := t.getLineEndOffset(node, index-1)
+			offset := t.getLineEndOffset(node, index)
+			return t.nodeRange(node, prevOffset, offset-trimEOL)
+		} else if lineNumber-1 == node.lfLeft+node.piece.lineFeedCnt {
+			index := lineNumber - (node.lfLeft + 1)
+			prevOffset := t.getLineEndOffset(node, index-1)
+
+			ret = t.appendNodeRange(ret, node, prevOffset, node.piece.length)
+			break
+		} else {
+			lineNumber -= node.lfLeft + node.piece.lineFeedCnt
+			node = node.right
+		}
+	}
+
+	node = node.Next(t.sentinel)
+
+	for node != t.sentinel {
+		if node.piece.lineFeedCnt > 0 {
+			firstLineEndOffset := t.getLineEndOffset(node, 0)
+			ret = t.appendNodeRange(ret, node, 0, firstLineEndOffset-trimEOL)
+			return ret
+		} else {
+			ret = t.appendNodeRange(ret, node, 0, node.piece.length)
+		}
+		node = node.Next(t.sentinel)
+	}
+
+	return ret
+}
+
+func (t *PieceTree) GetValueInRange(r Range) []byte {
+	if r.StartLineNumber == r.EndLineNumber && r.StartColumn == r.EndColumn {
+		return []byte{}
+	}
+
+	startPos := t.nodeAtPosition(r.StartLineNumber, r.StartColumn)
+	endPos := t.nodeAtPosition(r.EndLineNumber, r.EndColumn)
+	if startPos == nil || endPos == nil {
+		return []byte{}
+	}
+
+	return t.getValueAtPos(startPos, endPos)
+}
+
+// gets the byte content between two node positions
+func (t *PieceTree) getValueAtPos(startPosition, endPosition *nodePosition) []byte {
+	if startPosition.node == endPosition.node {
+		node := startPosition.node
+		return t.nodeRange(node, startPosition.remainder, endPosition.remainder)
+	}
+
+	// content spans multiple nodes/pieces
+	x := startPosition.node
+	ret := t.nodeRange(x, startPosition.remainder, x.piece.length)
+
+	node := x.Next(t.sentinel)
+
+	for node != t.sentinel {
+		if node == endPosition.node {
+			// found node were stopping at, append content from start of that node to end remainder
+			ret = t.appendNodeRange(ret, node, 0, endPosition.remainder)
+			break
+		} else {
+			// append whole node content
+			ret = t.appendNodeRange(ret, node, 0, node.piece.length)
+		}
+
+		node = node.Next(t.sentinel)
+	}
+
+	return ret
 }

@@ -21,7 +21,7 @@ type Node struct {
 
 type lastVisitedLine struct {
 	lineNum int
-	value   string
+	value   []byte
 }
 
 const MaxBufferSize = 1024 * 64 // 64KB
@@ -74,6 +74,13 @@ type Buffer struct {
 }
 
 type Position struct {
-	line   int
-	column int
+	Line   int
+	Column int
+}
+
+type Range struct {
+	StartLineNumber int
+	StartColumn     int
+	EndLineNumber   int
+	EndColumn       int
 }
