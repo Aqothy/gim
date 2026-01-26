@@ -19,9 +19,12 @@ type Node struct {
 	lfLeft   int // line feed cnt of of the left subtree
 }
 
+// info about last visited line
 type lastVisitedLine struct {
+	// last visited line num
 	lineNum int
-	value   []byte
+	// last visited line's content
+	value []byte
 }
 
 const MaxBufferSize = 1024 * 64 // 64KB
@@ -38,12 +41,14 @@ type PieceTree struct {
 	root *Node
 	// sentinel node represents nil leaves (black) and self-links to avoid nil checks
 	sentinel *Node
-	buffers  []Buffer
-	lineCnt  int
+	// 0th buffer is append buffer, other buffers are read-only
+	buffers []Buffer
+	lineCnt int
 	// length of the document in bytes
 	length int
 	// EOl used to write the document back to disk
-	outputEOL           EOLType
+	outputEOL EOLType
+	// where last piece of text was changed
 	lastChangeBufferPos BufferCursor
 	// TODO: search cache
 	lastVisitedLine lastVisitedLine

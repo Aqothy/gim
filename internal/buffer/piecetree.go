@@ -4,6 +4,268 @@ func (t *PieceTree) newNode(piece Piece) *Node {
 	return &Node{piece: piece, color: red, left: t.sentinel, right: t.sentinel, parent: t.sentinel, sizeLeft: 0, lfLeft: 0}
 }
 
+func (t *PieceTree) Insert(offset int, content []byte) {
+	t.lastVisitedLine = lastVisitedLine{}
+
+	if t.root != t.sentinel {
+		pos := t.nodeAt(offset)
+		if pos == nil {
+			return
+		}
+		node := pos.node
+		piece := node.piece
+		nodeStartOffset := pos.nodeStartOffset
+		bufferIndex := piece.bufferIndex
+		cursorPosInBuffer := t.positionInBuffer(node, pos.remainder)
+
+		// PERF: if inserting in add buffer, and last changed piece ended here, and at the end of the piece, and the content is small enough, just append to that piece instead creating new pieces/nodes
+		if node.piece.bufferIndex == 0 && piece.end.line == t.lastChangeBufferPos.line && piece.end.column == t.lastChangeBufferPos.column && (nodeStartOffset+piece.length == offset) && len(content) < MaxBufferSize {
+			// append to last change buffer if inserting at the end of it and its the add buffer
+			t.appendToNode(node, content)
+			return
+		}
+
+		// inserting at the start of a node
+		if nodeStartOffset == offset {
+			t.insertContentToNodeLeft(content, node)
+		} else if nodeStartOffset+node.piece.length > offset {
+			// inserting into middle of a node, need to break current node into left and right pieces
+
+			// right piece after insertion point
+			newRightPiece := Piece{
+				bufferIndex: bufferIndex,
+				start:       cursorPosInBuffer,
+				end:         piece.end,
+				lineFeedCnt: piece.end.line - cursorPosInBuffer.line,
+				length:      t.offsetInBuffer(bufferIndex, piece.end) - t.offsetInBuffer(bufferIndex, cursorPosInBuffer),
+			}
+
+			// shrink current node to be left piece before insertion point
+			t.moveNodeTail(node, cursorPosInBuffer)
+
+			newPieces := t.createNewPieces(content)
+			if newRightPiece.length > 0 {
+				t.insertRight(node, newRightPiece)
+			}
+
+			// insert new pieces in between
+			tmpNode := node
+			for i := range newPieces {
+				piece := newPieces[i]
+				tmpNode = t.insertRight(tmpNode, piece)
+			}
+		} else {
+			t.insertContentToNodeRight(content, node)
+		}
+	} else {
+		// empty tree, just insert new pieces
+		pieces := t.createNewPieces(content)
+		node := t.insertLeft(nil, pieces[0])
+
+		for i := 1; i < len(pieces); i++ {
+			piece := pieces[i]
+			node = t.insertRight(node, piece)
+		}
+	}
+}
+
+func (t *PieceTree) moveNodeHead(node *Node, pos BufferCursor) {
+	piece := node.piece
+	originalLfCnt := piece.lineFeedCnt
+	originalStartOffset := t.offsetInBuffer(piece.bufferIndex, piece.start)
+
+	newStart := pos
+	newLineFeedCnt := piece.end.line - newStart.line
+	newStartOffset := t.offsetInBuffer(piece.bufferIndex, newStart)
+	sizeDelta := originalStartOffset - newStartOffset
+	lfDelta := newLineFeedCnt - originalLfCnt
+	newLength := piece.length + sizeDelta
+	node.piece = Piece{
+		bufferIndex: piece.bufferIndex,
+		start:       newStart,
+		end:         piece.end,
+		lineFeedCnt: newLineFeedCnt,
+		length:      newLength,
+	}
+
+	t.updateTreeMetadata(node, sizeDelta, lfDelta)
+}
+
+// splits node into two nodes
+func (t *PieceTree) splitNode(node *Node, start, end BufferCursor) {
+	piece := node.piece
+	originalStartPos := piece.start
+	originalEndPos := piece.end
+
+	oldLength := piece.length
+	oldLFCnt := piece.lineFeedCnt
+	newEnd := start
+	newLineFeedCnt := newEnd.line - piece.start.line
+	newLength := t.offsetInBuffer(piece.bufferIndex, start) - t.offsetInBuffer(piece.bufferIndex, originalStartPos)
+
+	// left node
+	node.piece = Piece{
+		bufferIndex: piece.bufferIndex,
+		start:       piece.start,
+		end:         newEnd,
+		lineFeedCnt: newLineFeedCnt,
+		length:      newLength,
+	}
+
+	t.updateTreeMetadata(node, newLength-oldLength, newLineFeedCnt-oldLFCnt)
+
+	// right node
+	newPiece := Piece{
+		bufferIndex: piece.bufferIndex,
+		start:       end,
+		end:         originalEndPos,
+		lineFeedCnt: originalEndPos.line - end.line,
+		length:      t.offsetInBuffer(piece.bufferIndex, originalEndPos) - t.offsetInBuffer(piece.bufferIndex, end),
+	}
+
+	t.insertRight(node, newPiece)
+}
+
+// moves buffercursor of the end of the node to pos
+func (t *PieceTree) moveNodeTail(node *Node, pos BufferCursor) {
+	piece := node.piece
+	originalLfCnt := piece.lineFeedCnt
+	originalEndOffset := t.offsetInBuffer(piece.bufferIndex, piece.end)
+	newEnd := pos
+	newEndOffset := t.offsetInBuffer(piece.bufferIndex, newEnd)
+	newLineFeedCnt := newEnd.line - piece.start.line
+
+	lfDelta := newLineFeedCnt - originalLfCnt
+	sizeDelta := newEndOffset - originalEndOffset
+	newLength := piece.length + sizeDelta
+
+	node.piece = Piece{
+		bufferIndex: piece.bufferIndex,
+		start:       piece.start,
+		end:         newEnd,
+		lineFeedCnt: newLineFeedCnt,
+		length:      newLength,
+	}
+
+	t.updateTreeMetadata(node, sizeDelta, lfDelta)
+}
+
+func (t *PieceTree) Delete(offset, count int) {
+	t.lastVisitedLine = lastVisitedLine{}
+
+	if count <= 0 || t.root == t.sentinel {
+		return
+	}
+
+	startPos := t.nodeAt(offset)
+	endPos := t.nodeAt(offset + count)
+	if startPos == nil || endPos == nil {
+		return
+	}
+	startNode := startPos.node
+	endNode := endPos.node
+
+	if startNode == endNode {
+		// deletion within a single node
+		startSplitPosInBuffer := t.positionInBuffer(startNode, startPos.remainder)
+		endSplitPosInBuffer := t.positionInBuffer(endNode, endPos.remainder)
+
+		// deletion at the start of the node
+		if startPos.nodeStartOffset == offset {
+			if count == startNode.piece.length {
+				t.RbDelete(startNode)
+				return
+			}
+			t.moveNodeHead(startNode, endSplitPosInBuffer)
+			return
+		}
+
+		// deletion to the end of the node
+		if startPos.nodeStartOffset+startNode.piece.length == offset+count {
+			t.moveNodeTail(startNode, startSplitPosInBuffer)
+			return
+		}
+
+		// split into two nodes, creating a gap in between to delete the middle part
+		t.splitNode(startNode, startSplitPosInBuffer, endSplitPosInBuffer)
+		return
+	}
+
+	nodesToDelete := []*Node{}
+
+	startSplitPosInBuffer := t.positionInBuffer(startNode, startPos.remainder)
+	t.moveNodeTail(startNode, startSplitPosInBuffer)
+
+	// if start node is empty after move, just delete it
+	if startNode.piece.length == 0 {
+		nodesToDelete = append(nodesToDelete, startNode)
+	}
+
+	endSplitPosInBuffer := t.positionInBuffer(endNode, endPos.remainder)
+	t.moveNodeHead(endNode, endSplitPosInBuffer)
+
+	if endNode.piece.length == 0 {
+		nodesToDelete = append(nodesToDelete, endNode)
+	}
+
+	// delete all nodes in between
+	secondNode := startNode.Next(t.sentinel)
+	for secondNode != t.sentinel && secondNode != endNode {
+		nodesToDelete = append(nodesToDelete, secondNode)
+		secondNode = secondNode.Next(t.sentinel)
+	}
+
+	for i := range nodesToDelete {
+		t.RbDelete(nodesToDelete[i])
+	}
+}
+
+// insert content to the start of the given node
+func (t *PieceTree) insertContentToNodeLeft(content []byte, node *Node) {
+	newPieces := t.createNewPieces(content)
+	for i := len(newPieces) - 1; i >= 0; i-- {
+		piece := newPieces[i]
+		t.insertLeft(node, piece)
+	}
+}
+
+func (t *PieceTree) insertContentToNodeRight(content []byte, node *Node) {
+	newPieces := t.createNewPieces(content)
+	for i := range newPieces {
+		piece := newPieces[i]
+		t.insertRight(node, piece)
+	}
+}
+
+// append content to node that is in the add buffer
+func (t *PieceTree) appendToNode(node *Node, content []byte) {
+	startOffset := len(t.buffers[0].content)
+	lineStarts, _, _, _ := ComputeLineStarts(content)
+	for i := range lineStarts {
+		lineStarts[i] += startOffset
+	}
+	t.buffers[0].content = append(t.buffers[0].content, content...)
+	t.buffers[0].lineStarts = append(t.buffers[0].lineStarts, lineStarts[1:]...)
+	endLineIndex := len(t.buffers[0].lineStarts) - 1
+	endColmn := len(t.buffers[0].content) - t.buffers[0].lineStarts[endLineIndex]
+	newEnd := BufferCursor{line: endLineIndex, column: endColmn}
+	newLength := node.piece.length + len(content)
+	oldLineFeedCnt := node.piece.lineFeedCnt
+	newLineFeedCnt := oldLineFeedCnt + len(lineStarts) - 1
+	lfDelta := newLineFeedCnt - oldLineFeedCnt
+
+	node.piece = Piece{
+		bufferIndex: node.piece.bufferIndex,
+		start:       node.piece.start,
+		end:         newEnd,
+		lineFeedCnt: newLineFeedCnt,
+		length:      newLength,
+	}
+
+	t.lastChangeBufferPos = newEnd
+	t.updateTreeMetadata(node, len(content), lfDelta)
+}
+
 // Insert new node to the right of given node in order
 func (t *PieceTree) insertRight(node *Node, piece Piece) *Node {
 	z := t.newNode(piece)
@@ -79,12 +341,13 @@ func NewPieceTree(chunks []Buffer, eol EOLType) *PieceTree {
 	}
 
 	// TODO: implement search cache
-	pieceTree.lastVisitedLine = lastVisitedLine{lineNum: 0, value: []byte{}}
+	pieceTree.lastVisitedLine = lastVisitedLine{}
 	pieceTree.computeBufferMetadata()
 
 	return pieceTree
 }
 
+// recomputes the total line count and length of the document
 func (t *PieceTree) computeBufferMetadata() {
 	x := t.root
 
@@ -379,6 +642,7 @@ func (t *PieceTree) GetPositionAt(offset int) Position {
 			node = node.left
 		} else if offset <= node.sizeLeft+node.piece.length {
 			relativeLine, column := t.getIndexOf(node, offset-node.sizeLeft)
+			lfCnt += node.lfLeft + relativeLine
 			// in the first line of the piece, could be in the middle of the line, need to look up previous lines to see where the line starts
 			if relativeLine == 0 {
 				lineStartOffset := t.GetOffsetAt(lfCnt+1, 1)
@@ -451,6 +715,9 @@ func (t *PieceTree) offsetInBuffer(bufferIndex int, cursor BufferCursor) int {
 func (t *PieceTree) appendNodeRange(dst []byte, node *Node, start, end int) []byte {
 	if start < 0 {
 		start = 0
+	}
+	if end > node.piece.length {
+		end = node.piece.length
 	}
 	if end < start {
 		return dst
@@ -542,6 +809,24 @@ func (t *PieceTree) GetValueInRange(r Range) []byte {
 	}
 
 	return t.getValueAtPos(startPos, endPos)
+}
+
+func (t *PieceTree) GetLineCount() int {
+	return t.lineCnt
+}
+
+func (t *PieceTree) GetLength() int {
+	return t.length
+}
+
+func (t *PieceTree) GetLinesRawContent() []byte {
+	ret := []byte{}
+	node := leftMost(t.root, t.sentinel)
+	for node != t.sentinel {
+		ret = t.appendNodeRange(ret, node, 0, node.piece.length)
+		node = node.Next(t.sentinel)
+	}
+	return ret
 }
 
 // gets the byte content between two node positions

@@ -231,6 +231,11 @@ func (t *PieceTree) transplant(u, v *Node) {
 }
 
 func (t *PieceTree) updateTreeMetadata(x *Node, delta int, lineFeedCntDelta int) {
+	// update tree length and lineCnt
+	t.length += delta
+	t.lineCnt += lineFeedCntDelta
+
+	// update sizeLeft and lfLeft for all ancestor nodes
 	for x != t.root && x != t.sentinel {
 		if x.parent.left == x {
 			x.parent.sizeLeft += delta
@@ -240,7 +245,7 @@ func (t *PieceTree) updateTreeMetadata(x *Node, delta int, lineFeedCntDelta int)
 	}
 }
 
-func (t *PieceTree) Delete(z *Node) {
+func (t *PieceTree) RbDelete(z *Node) {
 	removedColor := z.color // if we remove black, we must fixup; removing red preserves invariants
 	var x *Node             // x is the node that moves into z's (or its successor's) original position
 	var xParent *Node       // explicitly track x's parent to not modify sentinel node
