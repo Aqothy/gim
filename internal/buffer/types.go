@@ -48,10 +48,14 @@ type PieceTree struct {
 	length int
 	// EOl used to write the document back to disk
 	outputEOL EOLType
-	// where last piece of text was changed
+	// BufferCursor of last piece of text was changed
 	lastChangeBufferPos BufferCursor
-	// TODO: search cache
+	// tree node search cache
+	searchCache *searchCache
+	// last visited line num and its content, used to speed up line-based access
 	lastVisitedLine lastVisitedLine
+	bom             []byte
+	isBasicASCII    bool
 }
 
 // Cursor position in the raw buffer, not the document the user sees
