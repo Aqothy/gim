@@ -15,6 +15,8 @@ func newSearchCache(limit int) *searchCache {
 	return &searchCache{limit: limit}
 }
 
+// getByOffset finds a cached entry containing the given byte offset.
+// Returns nil if no entry contains the offset.
 func (c *searchCache) getByOffset(offset int) *cacheEntry {
 	for i := len(c.entries) - 1; i >= 0; i-- {
 		entry := &c.entries[i]
@@ -28,6 +30,8 @@ func (c *searchCache) getByOffset(offset int) *cacheEntry {
 	return nil
 }
 
+// getByLine finds a cached entry containing the given line number.
+// Returns nil if no entry contains the line or if line metadata is missing.
 func (c *searchCache) getByLine(lineNumber int) *cacheEntry {
 	for i := len(c.entries) - 1; i >= 0; i-- {
 		entry := &c.entries[i]
@@ -41,6 +45,7 @@ func (c *searchCache) getByLine(lineNumber int) *cacheEntry {
 	return nil
 }
 
+// set adds or updates a cache entry.
 func (c *searchCache) set(entry cacheEntry) {
 	if c.limit <= 0 {
 		return

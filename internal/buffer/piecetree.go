@@ -51,7 +51,6 @@ func (t *PieceTree) Insert(offset int, content []byte) {
 
 		// PERF: if inserting in add buffer, and last changed piece ended here, and at the end of the piece, and the content is small enough, just append to that piece instead creating new pieces/nodes
 		if node.piece.bufferIndex == 0 && piece.end.line == t.lastChangeBufferPos.line && piece.end.column == t.lastChangeBufferPos.column && (nodeStartOffset+piece.length == offset) && len(content) < MaxBufferSize {
-			// append to last change buffer if inserting at the end of it and its the add buffer
 			t.appendToNode(node, content)
 			return
 		}
@@ -97,6 +96,79 @@ func (t *PieceTree) Insert(offset int, content []byte) {
 			piece := pieces[i]
 			node = t.insertRight(node, piece)
 		}
+	}
+}
+
+func (t *PieceTree) Delete(offset, count int) {
+	t.lastVisitedLine = lastVisitedLine{}
+
+	if count <= 0 || t.root == t.sentinel {
+		return
+	}
+
+	t.invalidateSearchCache(offset)
+
+	startPos := t.nodeAt(offset)
+	endPos := t.nodeAt(offset + count)
+	if !startPos.ok || !endPos.ok {
+		return
+	}
+	startNode := startPos.node
+	endNode := endPos.node
+
+	if startNode == endNode {
+		// deletion within a single node
+		startSplitPosInBuffer := t.positionInBuffer(startNode, startPos.remainder)
+		endSplitPosInBuffer := t.positionInBuffer(endNode, endPos.remainder)
+
+		// deletion at the start of the node
+		if startPos.nodeStartOffset == offset {
+			// deletion of the whole node
+			if count == startNode.piece.length {
+				t.RbDelete(startNode)
+				return
+			}
+			t.moveNodeHead(startNode, endSplitPosInBuffer)
+			return
+		}
+
+		// deletion to the end of the node
+		if startPos.nodeStartOffset+startNode.piece.length == offset+count {
+			t.moveNodeTail(startNode, startSplitPosInBuffer)
+			return
+		}
+
+		// split into two nodes, creating a gap in between to delete the middle part
+		t.splitNode(startNode, startSplitPosInBuffer, endSplitPosInBuffer)
+		return
+	}
+
+	nodesToDelete := []*Node{}
+
+	startSplitPosInBuffer := t.positionInBuffer(startNode, startPos.remainder)
+	t.moveNodeTail(startNode, startSplitPosInBuffer)
+
+	// if start node is empty after move, just delete it
+	if startNode.piece.length == 0 {
+		nodesToDelete = append(nodesToDelete, startNode)
+	}
+
+	endSplitPosInBuffer := t.positionInBuffer(endNode, endPos.remainder)
+	t.moveNodeHead(endNode, endSplitPosInBuffer)
+
+	if endNode.piece.length == 0 {
+		nodesToDelete = append(nodesToDelete, endNode)
+	}
+
+	// delete all nodes in between
+	secondNode := startNode.Next(t.sentinel)
+	for secondNode != t.sentinel && secondNode != endNode {
+		nodesToDelete = append(nodesToDelete, secondNode)
+		secondNode = secondNode.Next(t.sentinel)
+	}
+
+	for i := range nodesToDelete {
+		t.RbDelete(nodesToDelete[i])
 	}
 }
 
@@ -179,79 +251,6 @@ func (t *PieceTree) moveNodeTail(node *Node, pos BufferCursor) {
 	}
 
 	t.updateTreeMetadata(node, sizeDelta, lfDelta)
-}
-
-func (t *PieceTree) Delete(offset, count int) {
-	t.lastVisitedLine = lastVisitedLine{}
-
-	if count <= 0 || t.root == t.sentinel {
-		return
-	}
-
-	t.invalidateSearchCache(offset)
-
-	startPos := t.nodeAt(offset)
-	endPos := t.nodeAt(offset + count)
-	if !startPos.ok || !endPos.ok {
-		return
-	}
-	startNode := startPos.node
-	endNode := endPos.node
-
-	if startNode == endNode {
-		// deletion within a single node
-		startSplitPosInBuffer := t.positionInBuffer(startNode, startPos.remainder)
-		endSplitPosInBuffer := t.positionInBuffer(endNode, endPos.remainder)
-
-		// deletion at the start of the node
-		if startPos.nodeStartOffset == offset {
-			// deletion of the whole node
-			if count == startNode.piece.length {
-				t.RbDelete(startNode)
-				return
-			}
-			t.moveNodeHead(startNode, endSplitPosInBuffer)
-			return
-		}
-
-		// deletion to the end of the node
-		if startPos.nodeStartOffset+startNode.piece.length == offset+count {
-			t.moveNodeTail(startNode, startSplitPosInBuffer)
-			return
-		}
-
-		// split into two nodes, creating a gap in between to delete the middle part
-		t.splitNode(startNode, startSplitPosInBuffer, endSplitPosInBuffer)
-		return
-	}
-
-	nodesToDelete := []*Node{}
-
-	startSplitPosInBuffer := t.positionInBuffer(startNode, startPos.remainder)
-	t.moveNodeTail(startNode, startSplitPosInBuffer)
-
-	// if start node is empty after move, just delete it
-	if startNode.piece.length == 0 {
-		nodesToDelete = append(nodesToDelete, startNode)
-	}
-
-	endSplitPosInBuffer := t.positionInBuffer(endNode, endPos.remainder)
-	t.moveNodeHead(endNode, endSplitPosInBuffer)
-
-	if endNode.piece.length == 0 {
-		nodesToDelete = append(nodesToDelete, endNode)
-	}
-
-	// delete all nodes in between
-	secondNode := startNode.Next(t.sentinel)
-	for secondNode != t.sentinel && secondNode != endNode {
-		nodesToDelete = append(nodesToDelete, secondNode)
-		secondNode = secondNode.Next(t.sentinel)
-	}
-
-	for i := range nodesToDelete {
-		t.RbDelete(nodesToDelete[i])
-	}
 }
 
 // insert content to the start of the given node
@@ -354,7 +353,8 @@ func NewPieceTree(chunks []Buffer, eol EOLType) *PieceTree {
 		lastChangeBufferPos: BufferCursor{line: 0, column: 0},
 		outputEOL:           eol,
 		buffers:             buffers,
-		searchCache:         newSearchCache(1),
+		searchCache:         newSearchCache(SearchCacheSize),
+		lastVisitedLine:     lastVisitedLine{lineNum: 0},
 		isBasicASCII:        true,
 	}
 
@@ -779,10 +779,10 @@ func (t *PieceTree) GetLineContent(lineNumber int) []byte {
 
 	t.lastVisitedLine.lineNum = lineNumber
 
-	trimEOL := 1
+	trimEOL := TrimEOLEnd
 	// Last line does not have EOL to trim
 	if lineNumber == t.lineCnt {
-		trimEOL = 0
+		trimEOL = TrimEOLNone
 	}
 	// Reset length but keep capacity
 	t.lastVisitedLine.value = t.GetLineRawContent(lineNumber, trimEOL)

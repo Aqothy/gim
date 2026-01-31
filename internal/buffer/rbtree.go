@@ -127,42 +127,6 @@ func (t *PieceTree) rightRotate(y *Node) {
 	y.parent = x
 }
 
-// func (t *PieceTree) Insert(key int) {
-// 	// New nodes are always red. This may violate property 3 (no two reds in a row)
-// 	// or property 2 (root node has to be black).
-// 	z := &Node{
-// 		key:    key,
-// 		color:  red,
-// 		left:   t.sentinel,
-// 		right:  t.sentinel,
-// 		parent: t.sentinel,
-// 	}
-//
-// 	x := t.root
-// 	y := t.sentinel
-//
-// 	// Standard BST insertion
-// 	for x != t.sentinel {
-// 		y = x
-// 		if z.key < x.key {
-// 			x = x.left
-// 		} else {
-// 			x = x.right
-// 		}
-// 	}
-//
-// 	z.parent = y
-// 	if y == t.sentinel {
-// 		t.root = z
-// 	} else if z.key < y.key {
-// 		y.left = z
-// 	} else {
-// 		y.right = z
-// 	}
-//
-// 	t.insertFixup(z)
-// }
-
 func (t *PieceTree) insertFixup(z *Node) {
 	t.updateTreeMetadata(z, z.piece.length, z.piece.lineFeedCnt)
 	// Loop while parent is red (violation of property 3: red node cannot have red children)

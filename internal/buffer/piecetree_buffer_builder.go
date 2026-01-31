@@ -2,6 +2,17 @@ package buffer
 
 import "bytes"
 
+func isBasicASCIIBytes(content []byte) bool {
+	for i := range content {
+		b := content[i]
+		if b == '\t' || b == '\n' || b == '\r' || (b >= 0x20 && b <= 0x7E) {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 type PiecetreeBufferBuilder struct {
 	chunks       []Buffer
 	cr           int
@@ -110,16 +121,20 @@ func detectEOL(cr, lf, crlf int) EOLType {
 // computeLineStartsLF computes line starts for LF-only content.
 // Returns a slice starting with 0.
 func computeLineStartsLF(content []byte) []int {
-	starts := []int{0}
-	for i := range content {
-		if content[i] == '\n' {
-			starts = append(starts, i+1)
-		}
-	}
+	starts, _, _, _ := computeLineStartsInternal(content, false)
 	return starts
 }
 
+// ComputeLineStarts computes line starts and counts EOL types in the buffer.
+// Returns line start offsets and counts of CR, LF, and CRLF sequences.
 func ComputeLineStarts(buffer []byte) ([]int, int, int, int) {
+	return computeLineStartsInternal(buffer, true)
+}
+
+// computeLineStartsInternal is the unified implementation for computing line starts.
+// When trackEOLTypes is true, it counts CR, LF, and CRLF occurrences.
+// When false, it only computes line starts
+func computeLineStartsInternal(buffer []byte, trackEOLTypes bool) ([]int, int, int, int) {
 	starts := []int{0}
 	cr, lf, crlf := 0, 0, 0
 
@@ -128,17 +143,23 @@ func ComputeLineStarts(buffer []byte) ([]int, int, int, int) {
 		case CR[0]:
 			if i+1 < len(buffer) && buffer[i+1] == LF[0] {
 				// \r\n case, only happens on windows
-				crlf++
+				if trackEOLTypes {
+					crlf++
+				}
 				starts = append(starts, i+2)
 				i++ // skip \n
 			} else {
 				// \r case old systems
-				cr++
+				if trackEOLTypes {
+					cr++
+				}
 				starts = append(starts, i+1)
 			}
 		case LF[0]:
 			// \n case unix systems
-			lf++
+			if trackEOLTypes {
+				lf++
+			}
 			starts = append(starts, i+1)
 		}
 	}
@@ -146,9 +167,9 @@ func ComputeLineStarts(buffer []byte) ([]int, int, int, int) {
 	return starts, cr, lf, crlf
 }
 
-// replace all \r\n, \r, \n with the given eol
+// NormalizeTextEOL replaces all \r\n, \r, \n with the given EOL sequence.
 func NormalizeTextEOL(content []byte, eol []byte) []byte {
-	// Fast path: no \r characters at all (already LF-only)
+	// If normalizing to LF and there are no \r characters, the content is already normalized
 	if len(eol) == 1 && bytes.IndexByte(content, '\r') == -1 {
 		return content
 	}

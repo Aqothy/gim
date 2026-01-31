@@ -32,48 +32,66 @@ const MaxBufferSize = 1024 * 64 // 64KB
 type EOLType string
 
 const (
-	CR   EOLType = "\r"
-	LF   EOLType = "\n"
-	CRLF EOLType = "\r\n"
+	CR   EOLType = "\r"   // Carriage Return (old Mac, CR)
+	LF   EOLType = "\n"   // Line Feed (Unix, Linux, macOS)
+	CRLF EOLType = "\r\n" // CR+LF (Windows, DOS)
 )
+
+// TrimEOL modes for content retrieval
+const (
+	TrimEOLNone = 0 // Include EOL characters
+	TrimEOLEnd  = 1 // Trim EOL at end only
+	TrimEOLBoth = 2 // Trim EOL at both ends
+)
+
+const SearchCacheSize = 1
 
 type PieceTree struct {
 	root *Node
-	// sentinel node represents nil leaves (black) and self-links to avoid nil checks
+	// Sentinel node represents nil leaves (black) and self-links to avoid nil checks
 	sentinel *Node
-	// 0th buffer is append buffer, other buffers are read-only
+	// Buffers: [0]=append buffer (mutable), [1+]=original chunks (immutable)
 	buffers []Buffer
 	lineCnt int
-	// length of the document in bytes
+	// Total document length in bytes
 	length int
-	// EOl used to write the document back to disk
+	// EOL format used when writing document to disk
 	outputEOL EOLType
-	// BufferCursor of last piece of text was changed
+	// BufferCursor at end of last modified piece (for append optimization)
 	lastChangeBufferPos BufferCursor
-	// tree node search cache
+	// LRU cache for node lookups to avoid O(log n) tree traversals
 	searchCache *searchCache
-	// last visited line num and its content, used to speed up line-based access
+	// Single-entry cache for most recently accessed line
 	lastVisitedLine lastVisitedLine
-	bom             []byte
-	isBasicASCII    bool
+	bom             []byte // UTF-8 BOM (0xEF 0xBB 0xBF) if present
+	isBasicASCII    bool   // True if all content is printable ASCII
 }
 
-// Cursor position in the raw buffer, not the document the user sees
+// BufferCursor represents a position in a raw buffer (not a document position).
+//
+// Important distinction:
+//   - BufferCursor: Internal coordinates within a specific buffer
+//   - Position: User-facing coordinates in the logical document
+//
+// A BufferCursor's line/column are relative to the start of its buffer,
+// while a Position's line/column are relative to the document start.
 type BufferCursor struct {
 	// line num in the cur buffer
 	line int
-	// column num in the cur line
+	// column num in the cur line (byte offset from line start)
 	column int
 }
 
-// Piece references a segment of text in a buffer, it holds the start and end cursor positions in the buffer, not the actual text
+// Piece references a segment of text within a buffer.
+// Immutable: Once created, pieces are never modified
+// Multiple pieces can reference different segments of the same buffer
 type Piece struct {
-	// which piece this buffer belongs, buffers can have multiple pieces
+	// which buffer this piece belongs to
 	bufferIndex int
-	start       BufferCursor
-	end         BufferCursor
-	length      int
-	lineFeedCnt int
+	start       BufferCursor // Start position in buffer (inclusive)
+	end         BufferCursor // End position in buffer (exclusive)
+	length      int          // Cached byte length (end - start)
+	lineFeedCnt int          // Cached line feed count in this piece
 }
 
 type Buffer struct {
@@ -82,11 +100,14 @@ type Buffer struct {
 	lineStarts []int
 }
 
+// Position represents a 1-indexed position in the logical document.
+// Line 1, Column 1 is the start of the document.
 type Position struct {
 	Line   int
 	Column int
 }
 
+// Range represents a text selection in the document (1-indexed, inclusive).
 type Range struct {
 	StartLineNumber int
 	StartColumn     int
