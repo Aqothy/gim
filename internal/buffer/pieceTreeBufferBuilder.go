@@ -104,6 +104,18 @@ func detectEOL(cr, lf, crlf int) EOLType {
 	return LF
 }
 
+// computeLineStartsLF computes line starts for LF-only content.
+// Returns a slice starting with 0.
+func computeLineStartsLF(content []byte) []int {
+	starts := []int{0}
+	for i := range content {
+		if content[i] == '\n' {
+			starts = append(starts, i+1)
+		}
+	}
+	return starts
+}
+
 func ComputeLineStarts(buffer []byte) ([]int, int, int, int) {
 	starts := []int{0}
 	cr, lf, crlf := 0, 0, 0

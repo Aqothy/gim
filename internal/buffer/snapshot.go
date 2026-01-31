@@ -1,8 +1,6 @@
 package buffer
 
-import (
-	"bytes"
-)
+import "bytes"
 
 // Snapshot provides a point-in-time view of the document for async operations
 // like saving, hashing, or cloning. It chunks large pieces into ~64KB chunks
@@ -69,7 +67,6 @@ func (s *Snapshot) applyEOL(content []byte) []byte {
 	return s.applyEOLBytes(content)
 }
 
-// applyEOLBytes efficiently converts EOL characters using bytes.Replace
 func (s *Snapshot) applyEOLBytes(content []byte) []byte {
 	switch s.eol {
 	case CR:

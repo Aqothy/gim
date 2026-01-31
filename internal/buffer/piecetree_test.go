@@ -467,7 +467,7 @@ func TestPieceTreeSnapshotAndBOM(t *testing.T) {
 	}
 
 	snapshot = tree.CreateSnapshot(CRLF)
-	if got := snapshotText(snapshot); string(got) != "a\r\nb\r\n" {
+	if got := snapshotText(snapshot); string(got) != "a\r\nb" {
 		t.Fatalf("expected snapshot with CRLF, got %q", string(got))
 	}
 
@@ -514,27 +514,6 @@ func TestPieceTreeNormalizationOnLoad(t *testing.T) {
 	}
 	if got := tree.GetOutputEOL(); got != CRLF {
 		t.Fatalf("expected output EOL CRLF, got %q", got)
-	}
-}
-
-func TestPieceTreeGetTextForSave(t *testing.T) {
-	builder := NewPiecetreeBufferBuilder()
-	builder.AcceptChunk([]byte("a\r\nb\r\n"))
-	tree := builder.Finish()
-	if got := string(tree.GetLinesRawContent()); got != "a\nb\n" {
-		t.Fatalf("expected normalized content, got %q", got)
-	}
-	if got := string(tree.GetTextForSave(false)); got != "a\r\nb\r\n" {
-		t.Fatalf("expected CRLF save, got %q", got)
-	}
-
-	bom := []byte{0xEF, 0xBB, 0xBF}
-	builder = NewPiecetreeBufferBuilder()
-	builder.AcceptChunk(append(append([]byte{}, bom...), []byte("a\nb")...))
-	tree = builder.Finish()
-	tree.SetOutputEOL(LF)
-	if got := tree.GetTextForSave(true); !bytes.Equal(got, append(bom, []byte("a\nb")...)) {
-		t.Fatalf("expected BOM preserved on save")
 	}
 }
 

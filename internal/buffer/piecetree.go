@@ -274,7 +274,7 @@ func (t *PieceTree) insertContentToNodeRight(content []byte, node *Node) {
 // append content to node that is in the add buffer
 func (t *PieceTree) appendToNode(node *Node, content []byte) {
 	startOffset := len(t.buffers[0].content)
-	lineStarts, _, _, _ := ComputeLineStarts(content)
+	lineStarts := computeLineStartsLF(content)
 	for i := range lineStarts {
 		lineStarts[i] += startOffset
 	}
@@ -422,7 +422,7 @@ func (t *PieceTree) createNewPieces(content []byte) []Piece {
 			splitSize := MaxBufferSize
 			split := content[:splitSize]
 			content = content[splitSize:]
-			lineStarts, _, _, _ := ComputeLineStarts(split)
+			lineStarts := computeLineStartsLF(split)
 			bufferIndex := len(t.buffers)
 			t.buffers = append(t.buffers, Buffer{
 				content:    split,
@@ -439,7 +439,7 @@ func (t *PieceTree) createNewPieces(content []byte) []Piece {
 			newPieces = append(newPieces, piece)
 		}
 		if len(content) > 0 {
-			lineStarts, _, _, _ := ComputeLineStarts(content)
+			lineStarts := computeLineStartsLF(content)
 			bufferIndex := len(t.buffers)
 			t.buffers = append(t.buffers, Buffer{
 				content:    content,
@@ -460,8 +460,7 @@ func (t *PieceTree) createNewPieces(content []byte) []Piece {
 
 	// buffer 0 is the add buffer, always append text to the end of it
 	oldBufSize := len(t.buffers[0].content)
-	lineStarts, _, _, _ := ComputeLineStarts(content)
-
+	lineStarts := computeLineStartsLF(content)
 	if oldBufSize != 0 {
 		for i := range lineStarts {
 			lineStarts[i] += oldBufSize
@@ -720,6 +719,9 @@ func (t *PieceTree) getIndexOf(node *Node, remainder int) (int, int) {
 // positionInBuffer converts the remainder offset in a node to a BufferCursor in the buffer
 func (t *PieceTree) positionInBuffer(node *Node, remainder int) BufferCursor {
 	piece := node.piece
+	if piece.lineFeedCnt == 0 {
+		return BufferCursor{line: piece.start.line, column: piece.start.column + remainder}
+	}
 	lineStarts := t.buffers[piece.bufferIndex].lineStarts
 	startOffset := lineStarts[piece.start.line] + piece.start.column
 	// offset youre looking for in the buffer
@@ -769,10 +771,6 @@ func (t *PieceTree) appendNodeRange(dst []byte, node *Node, start, end int) []by
 	return append(dst, buffer[startOffset+start:startOffset+end]...)
 }
 
-func (t *PieceTree) nodeRange(node *Node, start, end int) []byte {
-	return t.appendNodeRange(nil, node, start, end)
-}
-
 // gets line content at given line number, strips line ends
 func (t *PieceTree) GetLineContent(lineNumber int) []byte {
 	if lineNumber < 1 || lineNumber > t.lineCnt {
@@ -810,6 +808,8 @@ func (t *PieceTree) GetLineRawContent(lineNumber int, trimEOL int) []byte {
 				ret = t.appendNodeRange(ret, node, prevOffset, node.piece.length)
 			} else {
 				offset := t.getLineEndOffset(node, lineNumber-cache.nodeStartLineNumber)
+				capSize := max(offset-prevOffset-trimEOL, 0)
+				ret = make([]byte, 0, capSize)
 				return t.appendNodeRange(ret, node, prevOffset, offset-trimEOL)
 			}
 		} else {
@@ -826,6 +826,8 @@ func (t *PieceTree) GetLineRawContent(lineNumber int, trimEOL int) []byte {
 					if t.searchCache != nil {
 						t.searchCache.set(cacheEntry{node: node, nodeStartOffset: nodeStartOffset, nodeStartLineNumber: originalLineNumber - (lineNumber - 1 - node.lfLeft)})
 					}
+					capSize := max(offset-prevOffset-trimEOL, 0)
+					ret = make([]byte, 0, capSize)
 					return t.appendNodeRange(ret, node, prevOffset, offset-trimEOL)
 				} else if lineNumber-1 == node.lfLeft+node.piece.lineFeedCnt {
 					index := lineNumber - (node.lfLeft + 1)
@@ -1010,12 +1012,16 @@ func (t *PieceTree) getCharCodeAtPos(pos *nodePosition) int {
 func (t *PieceTree) getContentBetweenNodes(startPosition, endPosition *nodePosition) []byte {
 	if startPosition.node == endPosition.node {
 		node := startPosition.node
-		return t.nodeRange(node, startPosition.remainder, endPosition.remainder)
+		capacity := max(endPosition.remainder-startPosition.remainder, 0)
+		ret := make([]byte, 0, capacity)
+		return t.appendNodeRange(ret, node, startPosition.remainder, endPosition.remainder)
 	}
 
 	// content spans multiple nodes/pieces
 	x := startPosition.node
-	ret := t.nodeRange(x, startPosition.remainder, x.piece.length)
+	capacity := max((endPosition.nodeStartOffset+endPosition.remainder)-(startPosition.nodeStartOffset+startPosition.remainder), 0)
+	ret := make([]byte, 0, capacity)
+	ret = t.appendNodeRange(ret, x, startPosition.remainder, x.piece.length)
 
 	node := x.Next(t.sentinel)
 
