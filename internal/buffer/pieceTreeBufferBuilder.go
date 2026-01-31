@@ -28,7 +28,10 @@ func (b *PiecetreeBufferBuilder) AcceptChunk(chunk []byte) {
 
 	// Prepend any pending \r from previous chunk
 	if b.pendingTail != 0 {
-		chunk = append([]byte{b.pendingTail}, chunk...)
+		combined := make([]byte, 1+len(chunk))
+		combined[0] = b.pendingTail
+		copy(combined[1:], chunk)
+		chunk = combined
 		b.pendingTail = 0
 	}
 
@@ -145,24 +148,28 @@ func ComputeLineStarts(buffer []byte) ([]int, int, int, int) {
 
 // replace all \r\n, \r, \n with the given eol
 func NormalizeTextEOL(content []byte, eol []byte) []byte {
-	// Fast path: no \r characters at all
-	if len(eol) == 1 && !bytes.Contains(content, []byte("\r")) {
+	// Fast path: no \r characters at all (already LF-only)
+	if len(eol) == 1 && bytes.IndexByte(content, '\r') == -1 {
 		return content
 	}
 
 	result := make([]byte, 0, len(content))
+	lastWritten := 0
 	for i := 0; i < len(content); i++ {
 		switch content[i] {
 		case '\r':
+			result = append(result, content[lastWritten:i]...)
 			if i+1 < len(content) && content[i+1] == '\n' {
 				i++ // Skip the \n of a \r\n
 			}
 			result = append(result, eol...)
+			lastWritten = i + 1
 		case '\n':
+			result = append(result, content[lastWritten:i]...)
 			result = append(result, eol...)
-		default:
-			result = append(result, content[i])
+			lastWritten = i + 1
 		}
 	}
+	result = append(result, content[lastWritten:]...)
 	return result
 }
